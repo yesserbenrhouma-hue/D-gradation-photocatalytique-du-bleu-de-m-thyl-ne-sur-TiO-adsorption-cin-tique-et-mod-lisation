@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photocatalyse du bleu de méthylène sur TiO₂</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; background: #eef2f3; color: #1d2b33; }
+  header { background: #123c55; color: #fff; padding: 20px 28px; }
+  header h1 { margin: 0 0 5px; font-size: 23px; }
+  header p { margin: 0; color: #c9dbe5; }
+  main { display: grid; grid-template-columns: 310px 1fr; gap: 18px; padding: 18px 28px; max-width: 1320px; margin: auto; }
+  section { background: #fff; border: 1px solid #d3dde1; border-radius: 6px; padding: 15px; margin-bottom: 16px; }
+  h2 { margin: 0 0 11px; font-size: 16px; }
+  button, select { font: inherit; font-size: 14px; padding: 6px 10px; border: 1px solid #123c55; border-radius: 4px; background: #fff; color: #123c55; cursor: pointer; }
+  button.actif { background: #123c55; color: #fff; }
+  .ligne { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .reglage { margin-top: 12px; font-size: 14px; }
+  .reglage div { display: flex; justify-content: space-between; }
+  .reglage input { width: 100%; accent-color: #1769aa; }
+  canvas { display: block; width: 100%; }
+  .trois { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .indicateurs { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .indicateurs div { border-left: 3px solid #1769aa; padding: 3px 9px; font-size: 13px; }
+  .indicateurs strong { display: block; font-size: 17px; margin-top: 3px; }
+  #cuve { width: 90px; height: 135px; margin: 6px auto 10px; border: 3px solid #8b9ba3; border-top: 0; border-radius: 0 0 6px 6px; display: flex; align-items: flex-end; }
+  #liquide { width: 100%; height: 84%; }
+  .centre { text-align: center; font-size: 14px; }
+  .note { font-size: 13px; color: #53646d; }
+  @media (max-width: 880px) { main { grid-template-columns: 1fr; padding: 12px; } .trois { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Dégradation du bleu de méthylène sur TiO₂</h1>
+  <p>Adsorption, modèle de Langmuir-Hinshelwood et ordre apparent</p>
+</header>
+
+<main>
+  <div>
+    <section>
+      <h2>Catalyseur</h2>
+      <div class="ligne" id="catalyseurs">
+        <button data-k="2.6" data-ka="0.046">Tube SiO₂/TiO₂</button>
+        <button data-k="0.8" data-ka="0.08">Suspension TiO₂</button>
+      </div>
+      <h2>Concentration initiale</h2>
+      <div class="ligne" id="concentrations">
+        <button data-c="20">20</button><button data-c="50">50</button>
+        <button data-c="100">100</button><button data-c="200">200 µM</button>
+      </div>
+      <div id="reglages"></div>
+      <div class="reglage">
+        <label>Effet de la lumière
+          <select id="exposant">
+            <option value="1">k proportionnelle à I</option>
+            <option value="0.5">k proportionnelle à √I</option>
+          </select>
+        </label>
+      </div>
+    </section>
+    <section class="centre">
+      <h2>Solution</h2>
+      <div id="cuve"><div id="liquide"></div></div>
+      <div id="etat"></div>
+    </section>
+  </div>
+
+  <div>
+    <section>
+      <div class="ligne">
+        <button id="lecture">Pause</button>
+        <button id="debut">Recommencer</button>
+        <label>Vitesse
+          <select id="vitesse">
+            <option value="2">2 min/s</option>
+            <option value="6" selected>6 min/s</option>
+            <option value="20">20 min/s</option>
+          </select>
+        </label>
+        <label>Durée
+          <select id="duree">
+            <option value="60">60 min</option>
+            <option value="120" selected>120 min</option>
+            <option value="300">300 min</option>
+          </select>
+        </label>
+        <button id="csv">Exporter en CSV</button>
+        <strong id="temps"></strong>
+      </div>
+    </section>
+    <section>
+      <h2>Concentration en fonction du temps</h2>
+      <canvas id="gC"></canvas>
+    </section>
+    <section><div class="indicateurs" id="indicateurs"></div></section>
+    <section>
+      <h2>Test des ordres 0, 1 et 2 (jusqu'à 90 % de conversion)</h2>
+      <div class="trois">
+        <canvas id="g0"></canvas><canvas id="g1"></canvas><canvas id="g2"></canvas>
+      </div>
+    </section>
+    <section>
+      <h2>Vitesse initiale en fonction de C₀</h2>
+      <canvas id="gR"></canvas>
+    </section>
+    <section>
+      <h2>Isothermes d'adsorption (film de TiO₂, paramètres publiés)</h2>
+      <canvas id="gQ"></canvas>
+      <p class="note" id="iso"></p>
+      <input type="range" id="ce" min="1" max="120" value="30" style="width:100%" aria-label="Concentration à l'équilibre">
+    </section>
+  </div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const nb = (x, d) => x.toFixed(d).replace(".", ",");
+
+// ---------- Paramètres ----------
+const p = { C0: 20, k: 2.6, K: 0.046, beta: 0, I: 1 };
+const DT = 0.05; // min
+const REGLAGES = [
+  { c: "C0",   nom: "C₀",                    u: "µM",     min: 5,    max: 300, pas: 1,     d: 0 },
+  { c: "k",    nom: "k (Langmuir-Hinsh.)",   u: "µM/min", min: 0.1,  max: 5,   pas: 0.1,   d: 1 },
+  { c: "K",    nom: "K",                     u: "µM⁻¹",   min: 0.005, max: 0.2, pas: 0.001, d: 3 },
+  { c: "beta", nom: "Inhibition ΣKᵢCᵢ",      u: "",       min: 0,    max: 10,  pas: 0.1,   d: 1 },
+  { c: "I",    nom: "Lumière I/I(réf)",      u: "",       min: 0.1,  max: 3,   pas: 0.1,   d: 1 }
+];
+const ISO = { qm: 21.8, KL: 0.109, KF: 5.42, inv: 0.312 };
+
+let res, tCourant = 0, enLecture = true, dernier = null;
+
+// ---------- Modèle ----------
+const kEff = () => p.k * Math.pow(p.I, Number($("exposant").value));
+const vitesse = C => kEff() * p.K * C / (1 + p.K * C + p.beta);
+
+function simuler(tmax) {
+  const t = [0], C = [p.C0], n = Math.round(tmax / DT);
+  for (let i = 0; i < n; i++) {              // Runge-Kutta d'ordre 4
+    const c = C[i];
+    const a = -vitesse(c);
+    const b = -vitesse(c + DT * a / 2);
+    const d = -vitesse(c + DT * b / 2);
+    const e = -vitesse(c + DT * d);
+    C.push(c + DT * (a + 2 * b + 2 * d + e) / 6);
+    t.push((i + 1) * DT);
+  }
+  return { t, C, tmax };
+}
+
+// Loi intégrée : temps nécessaire pour atteindre la concentration C
+const tExact = C => ((1 + p.beta) * Math.log(p.C0 / C) + p.K * (p.C0 - C)) / (kEff() * p.K);
+const indice = t => Math.min(res.t.length - 1, Math.round(t / DT));
+
+function regression(x, y) {
+  const n = x.length, mx = x.reduce((a, b) => a + b, 0) / n, my = y.reduce((a, b) => a + b, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) {
+    sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; syy += (y[i] - my) ** 2;
+  }
+  const a = sxy / sxx;
+  return { a, b: my - a * mx, r2: sxy * sxy / (sxx * syy) };
+}
+
+// ---------- Graphique générique ----------
+function pasJoli(etendue, n) {
+  const brut = etendue / n, e = Math.pow(10, Math.floor(Math.log10(brut))), m = brut / e;
+  return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * e;
+}
+
+function graphe(id, h, o) {
+  const cv = $(id), r = window.devicePixelRatio || 1, l = cv.clientWidth;
+  cv.width = l * r; cv.height = h * r; cv.style.height = h + "px";
+  const g = cv.getContext("2d");
+  g.setTransform(r, 0, 0, r, 0, 0);
+  g.clearRect(0, 0, l, h);
+  g.font = "12px Segoe UI, Arial, sans-serif";
+  const x0 = 56, x1 = l - 12, y0 = h - 38, y1 = 28;
+  const ymin = o.ymin || 0;
+  const X = x => x0 + (x1 - x0) * x / o.xmax;
+  const Y = y => y0 - (y0 - y1) * (y - ymin) / (o.ymax - ymin);
+
+  g.fillStyle = "#53646d"; g.strokeStyle = "#e3eaed"; g.lineWidth = 1;
+  const py = pasJoli(o.ymax - ymin, 5), dec = Math.max(0, -Math.floor(Math.log10(py) + 1e-9));
+  g.textAlign = "right";
+  for (let v = Math.ceil(ymin / py) * py; v <= o.ymax + 1e-9; v += py) {
+    g.beginPath(); g.moveTo(x0, Y(v)); g.lineTo(x1, Y(v)); g.stroke();
+    g.fillText(nb(v, dec), x0 - 7, Y(v) + 4);
+  }
+  const px = pasJoli(o.xmax, l < 350 ? 4 : 7);
+  g.textAlign = "center";
+  for (let v = 0; v <= o.xmax + 1e-9; v += px) g.fillText(String(Math.round(v * 10) / 10), X(v), y0 + 16);
+  g.fillText(o.xlab, (x0 + x1) / 2, h - 5);
+  g.textAlign = "left"; g.fillText(o.ylab, 5, 14);
+
+  g.save();
+  g.beginPath(); g.rect(x0, y1 - 6, x1 - x0, y0 - y1 + 7); g.clip();
+  o.series.forEach(s => {
+    g.strokeStyle = s.coul; g.lineWidth = s.ep || 2; g.setLineDash(s.tirets || []);
+    g.beginPath();
+    s.pts.forEach((q, i) => i ? g.lineTo(X(q[0]), Y(q[1])) : g.moveTo(X(q[0]), Y(q[1])));
+    g.stroke();
+  });
+  g.setLineDash([]);
+  (o.points || []).forEach(q => {
+    g.fillStyle = q[2]; g.beginPath(); g.arc(X(q[0]), Y(q[1]), 5, 0, 2 * Math.PI); g.fill();
+  });
+  g.restore();
+  g.strokeStyle = "#53646d"; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(x0, y1); g.lineTo(x0, y0); g.lineTo(x1, y0); g.stroke();
+
+  o.series.filter(s => s.nom).forEach((s, i) => {
+    const lx = x1 - 190, ly = y1 + 12 + i * 18;
+    g.fillStyle = s.coul; g.fillRect(lx, ly - 7, 14, 5);
+    g.fillStyle = "#1d2b33"; g.fillText(s.nom, lx + 20, ly);
+  });
+}
+
+const courbe = (f, a, b, n = 300) => Array.from({ length: n + 1 }, (_, i) => {
+  const x = a + (b - a) * i / n; return [x, f(x)];
+});
+
+// ---------- Tracés ----------
+function dessinerCinetique() {
+  const i = indice(tCourant), pas = Math.max(1, Math.floor(res.t.length / 600));
+  const complet = [], passe = [];
+  for (let j = 0; j < res.t.length; j += pas) {
+    complet.push([res.t[j], res.C[j]]);
+    if (j <= i) passe.push([res.t[j], res.C[j]]);
+  }
+  passe.push([res.t[i], res.C[i]]);
+  const k1 = kEff() * p.K / (1 + p.beta), k0 = kEff();
+  graphe("gC", 330, {
+    xmax: res.tmax, ymax: p.C0 * 1.05, xlab: "t (min)", ylab: "C (µM)",
+    series: [
+      { pts: complet, coul: "#bdd7ea" },
+      { pts: passe, coul: "#1769aa", ep: 3, nom: "Langmuir-Hinshelwood" },
+      { pts: courbe(t => p.C0 * Math.exp(-k1 * t), 0, res.tmax), coul: "#c2571a", ep: 1.5, tirets: [6, 5], nom: "Limite ordre 1 (KC ≪ 1)" },
+      { pts: courbe(t => Math.max(0, p.C0 - k0 * t), 0, res.tmax), coul: "#4c7a34", ep: 1.5, tirets: [2, 4], nom: "Limite ordre 0 (KC ≫ 1)" }
+    ],
+    points: [[res.t[i], res.C[i], "#123c55"]]
+  });
+  const C = res.C[i];
+  $("liquide").style.background = "rgba(18,72,190," + (0.95 * (1 - Math.exp(-C / 45))).toFixed(3) + ")";
+  $("etat").innerHTML = "C = <strong>" + nb(C, 1) + " µM</strong><br>C/C₀ = A/A₀ = " + nb(C / p.C0, 3)
+    + "<br>θ = " + nb(p.K * C / (1 + p.K * C + p.beta), 2);
+  $("temps").textContent = "t = " + nb(tCourant, 1) + " min";
+}
+
+function dessinerReste() {
+  // Tests d'ordre
+  let fin = res.C.findIndex(c => c <= 0.1 * p.C0);
+  if (fin < 0) fin = res.t.length - 1;
+  const t = [], C = [];
+  for (let j = 0; j <= 20; j++) { const q = Math.round(j * fin / 20); t.push(res.t[q]); C.push(res.C[q]); }
+  const tests = [
+    ["g0", C, "C (µM), ordre 0"],
+    ["g1", C.map(c => Math.log(p.C0 / c)), "ln(C₀/C), ordre 1"],
+    ["g2", C.map(c => 1 / c), "1/C (µM⁻¹), ordre 2"]
+  ].map(([id, y, nom]) => {
+    const f = regression(t, y), max = Math.max(...y) * 1.08;
+    graphe(id, 220, {
+      xmax: t[20], ymax: max, xlab: "t (min)", ylab: nom + "   R² = " + nb(f.r2, 4),
+      series: [{ pts: [[0, f.b], [t[20], f.a * t[20] + f.b]], coul: "#c2571a", ep: 1.5 }],
+      points: t.map((x, j) => [x, y[j], "#1769aa"])
+    });
+    return f.r2;
+  });
+
+  // Vitesse initiale
+  graphe("gR", 260, {
+    xmax: 300, ymax: kEff() * 1.1, xlab: "C₀ (µM)", ylab: "r₀ (µM/min)",
+    series: [
+      { pts: courbe(vitesse, 0, 300), coul: "#1769aa", ep: 3 },
+      { pts: [[0, kEff()], [300, kEff()]], coul: "#4c7a34", ep: 1.5, tirets: [5, 5] }
+    ],
+    points: [[p.C0, vitesse(p.C0), "#c2571a"]]
+  });
+
+  // Indicateurs
+  const ordre = (1 + p.beta) / (1 + p.K * p.C0 + p.beta);
+  const d = indice(Math.min(tExact(0.5 * p.C0), res.tmax));
+  const err = Math.abs(tExact(res.C[d]) - res.t[d]);
+  const items = [
+    ["Vitesse initiale r₀", nb(vitesse(p.C0), 3) + " µM/min"],
+    ["k apparente initiale r₀/C₀", nb(vitesse(p.C0) / p.C0, 4) + " min⁻¹"],
+    ["Recouvrement initial θ₀", nb(p.K * p.C0 / (1 + p.K * p.C0 + p.beta), 2)],
+    ["Ordre local initial", nb(ordre, 2)],
+    ["Temps de demi-réaction", nb(tExact(0.5 * p.C0), 1) + " min"],
+    ["Temps pour 90 %", nb(tExact(0.1 * p.C0), 1) + " min"],
+    ["Meilleur R²", "ordre " + tests.indexOf(Math.max(...tests))],
+    ["Écart numérique / loi intégrée", err.toExponential(1).replace(".", ",") + " min"]
+  ];
+  $("indicateurs").innerHTML = items.map(x => "<div>" + x[0] + "<strong>" + x[1] + "</strong></div>").join("");
+}
+
+function dessinerIsotherme() {
+  const L = c => ISO.qm * ISO.KL * c / (1 + ISO.KL * c), F = c => ISO.KF * Math.pow(c, ISO.inv);
+  const c = Number($("ce").value);
+  graphe("gQ", 270, {
+    xmax: 120, ymax: 27, xlab: "Cₑ (mg/L)", ylab: "qₑ (mg/g)",
+    series: [
+      { pts: courbe(L, 0, 120), coul: "#1769aa", ep: 2.5 },
+      { pts: courbe(F, 0, 120), coul: "#c2571a", ep: 2.5 },
+      { pts: [[0, ISO.qm], [120, ISO.qm]], coul: "#8b9ba3", ep: 1, tirets: [5, 5] }
+    ],
+    points: [[c, L(c), "#1769aa"], [c, F(c), "#c2571a"]]
+  });
+  $("iso").textContent = "Cₑ = " + c + " mg/L : Langmuir (bleu) " + nb(L(c), 1) + " mg/g ; Freundlich (orange) "
+    + nb(F(c), 1) + " mg/g. Essais publiés jusqu'à 60 mg/L : au-delà, extrapolation.";
+}
+
+// ---------- Interface ----------
+function actualiser() {
+  REGLAGES.forEach(r => {
+    $("r_" + r.c).value = p[r.c];
+    $("v_" + r.c).textContent = nb(p[r.c], r.d) + " " + r.u;
+  });
+  document.querySelectorAll("#catalyseurs button").forEach(b =>
+    b.classList.toggle("actif", Number(b.dataset.k) === p.k && Number(b.dataset.ka) === p.K));
+  document.querySelectorAll("#concentrations button").forEach(b =>
+    b.classList.toggle("actif", Number(b.dataset.c) === p.C0));
+  res = simuler(Number($("duree").value));
+  tCourant = Math.min(tCourant, res.tmax);
+  dessinerCinetique();
+  dessinerReste();
+}
+
+function lire(oui) {
+  enLecture = oui; dernier = null;
+  $("lecture").textContent = oui ? "Pause" : "Lecture";
+}
+function relancer() { tCourant = 0; lire(true); actualiser(); }
+
+REGLAGES.forEach(r => {
+  const d = document.createElement("div");
+  d.className = "reglage";
+  d.innerHTML = '<div><label for="r_' + r.c + '">' + r.nom + '</label><span id="v_' + r.c + '"></span></div>'
+    + '<input type="range" id="r_' + r.c + '" min="' + r.min + '" max="' + r.max + '" step="' + r.pas + '">';
+  $("reglages").appendChild(d);
+  $("r_" + r.c).addEventListener("input", e => { p[r.c] = Number(e.target.value); actualiser(); });
+});
+document.querySelectorAll("#catalyseurs button").forEach(b => b.addEventListener("click", () => {
+  p.k = Number(b.dataset.k); p.K = Number(b.dataset.ka); relancer();
+}));
+document.querySelectorAll("#concentrations button").forEach(b => b.addEventListener("click", () => {
+  p.C0 = Number(b.dataset.c); relancer();
+}));
+$("lecture").addEventListener("click", () => {
+  if (!enLecture && tCourant >= res.tmax) tCourant = 0;
+  lire(!enLecture);
+});
+$("debut").addEventListener("click", relancer);
+$("duree").addEventListener("change", actualiser);
+$("exposant").addEventListener("change", actualiser);
+$("ce").addEventListener("input", dessinerIsotherme);
+window.addEventListener("resize", () => { dessinerCinetique(); dessinerReste(); dessinerIsotherme(); });
+
+$("csv").addEventListener("click", () => {
+  let s = "t (min);C (uM);C/C0;r (uM/min)\n";
+  for (let i = 0; i < res.t.length; i += 20)
+    s += [res.t[i], res.C[i], res.C[i] / p.C0, vitesse(res.C[i])].map(v => nb(v, 4)).join(";") + "\n";
+  const url = URL.createObjectURL(new Blob([s], { type: "text/csv" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = "photocatalyse.csv"; a.click();
+  URL.revokeObjectURL(url);
+});
+
+function animer(ts) {
+  if (enLecture) {
+    if (dernier !== null) {
+      tCourant += (ts - dernier) / 1000 * Number($("vitesse").value);
+      if (tCourant >= res.tmax) { tCourant = res.tmax; lire(false); }
+      dessinerCinetique();
+    }
+    dernier = enLecture ? ts : null;
+  }
+  requestAnimationFrame(animer);
+}
+
+actualiser();
+dessinerIsotherme();
+requestAnimationFrame(animer);
+</script>
+</body>
+</html>
